@@ -1,0 +1,6 @@
+# Local-only: o Mac já tem um Postgres próprio ocupando a 5432.
+# Este override publica o Postgres do compose na 5433 para não brigar com ele.
+services:
+  postgres:
+    ports:
+      - "5433:5432"
