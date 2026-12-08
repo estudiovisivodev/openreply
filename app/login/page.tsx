@@ -1,4 +1,10 @@
-import { EMAIL_PROVIDER_ID, signIn } from "@/lib/auth";
+import {
+  CREDENTIALS_PROVIDER_ID,
+  EMAIL_PROVIDER_ID,
+  hasPasswordLogin,
+  signIn,
+} from "@/lib/auth";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { getI18n } from "@/lib/i18n/server";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { DemoNotice } from "@/components/demo-notice";
@@ -27,6 +33,7 @@ export default async function LoginPage({
     checkEmail?: string;
     callbackUrl?: string;
     template?: string;
+    error?: string;
   }>;
 }) {
   const { t } = await getI18n();
@@ -60,11 +67,31 @@ export default async function LoginPage({
 
   const params = await searchParams;
   const checkEmail = params.checkEmail === "1";
+  // The server action redirects with "credentials"; a direct POST to the
+  // NextAuth callback comes back as "CredentialsSignin". Both mean the same.
+  const badPassword =
+    params.error === "credentials" || params.error === "CredentialsSignin";
   const selectedTemplate = getCampaignTemplate(params.template);
   const templateCallbackUrl = selectedTemplate
     ? `/campaigns/new?template=${selectedTemplate.slug}`
     : null;
   const callbackUrl = params.callbackUrl ?? templateCallbackUrl ?? "/dashboard";
+
+  async function signInWithPassword(formData: FormData) {
+    "use server";
+    try {
+      await signIn(CREDENTIALS_PROVIDER_ID, {
+        email: String(formData.get("email") ?? ""),
+        password: String(formData.get("password") ?? ""),
+        redirectTo: callbackUrl,
+      });
+    } catch (error) {
+      // A successful sign-in throws Next's redirect, so that has to pass
+      // through untouched; only a real auth failure gets here.
+      unstable_rethrow(error);
+      redirect("/login?error=credentials");
+    }
+  }
 
   async function sendMagicLink(formData: FormData) {
     "use server";
@@ -110,7 +137,43 @@ export default async function LoginPage({
               </div>
             )}
 
-            {!checkEmail && (
+            {!checkEmail && hasPasswordLogin && (
+              <form action={signInWithPassword}>
+                {badPassword && (
+                  <div className="notice body-6">
+                    <p className="body-4">{t("Wrong email or password.")}</p>
+                  </div>
+                )}
+                <div className="field">
+                  <label htmlFor="email">{t("Email")}</label>
+                  <input
+                    id="email"
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@company.com"
+                    className="input"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="password">{t("Password")}</label>
+                  <input
+                    id="password"
+                    name="password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    className="input"
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary button-md">
+                  {t("Sign in")}
+                </button>
+              </form>
+            )}
+
+            {!checkEmail && !hasPasswordLogin && (
               <form action={sendMagicLink}>
                 <div className="field">
                   <label htmlFor="email">{t("Work email")}</label>

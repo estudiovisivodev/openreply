@@ -468,5 +468,9 @@
   "{name} Campaign Report": "{name} 活動報表",
   "{type} post": "{type} 貼文",
   "”": "」",
-  "← Campaigns": "← 返回活動列表"
+  "← Campaigns": "← 返回活動列表",
+  "Email": "電子郵件",
+  "Password": "密碼",
+  "Sign in": "登入",
+  "Wrong email or password.": "電子郵件或密碼錯誤。"
 }

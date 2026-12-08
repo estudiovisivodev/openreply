@@ -468,5 +468,9 @@
   "{name} Campaign Report": "Отчёт по кампании «{name}»",
   "{type} post": "Пост {type}",
   "”": "»",
-  "← Campaigns": "← Кампании"
+  "← Campaigns": "← Кампании",
+  "Email": "Электронная почта",
+  "Password": "Пароль",
+  "Sign in": "Войти",
+  "Wrong email or password.": "Неверный адрес электронной почты или пароль."
 }

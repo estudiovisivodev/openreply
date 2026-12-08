@@ -1,6 +1,8 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
+import Credentials from "next-auth/providers/credentials";
 import Nodemailer from "next-auth/providers/nodemailer";
 import Resend from "next-auth/providers/resend";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
@@ -20,6 +22,46 @@ const smtpServer = process.env.EMAIL_SERVER;
  */
 export const EMAIL_PROVIDER_ID = smtpServer ? "nodemailer" : "resend";
 
+/**
+ * Password sign-in for a self-hosted instance that has no mail delivery.
+ * Magic links are the upstream default, but they need a working mail server,
+ * and on an internal instance that is a hard blocker: with no mail, nobody can
+ * open the dashboard at all. ADMIN_EMAIL + ADMIN_PASSWORD add a second door.
+ *
+ * Both unset, nothing changes and only magic links exist.
+ */
+const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+const adminPassword = process.env.ADMIN_PASSWORD;
+export const hasPasswordLogin = Boolean(adminEmail && adminPassword);
+export const CREDENTIALS_PROVIDER_ID = "password";
+
+/** Compares digests, so the check does not leak the password's length. */
+function secretsMatch(a: string, b: string): boolean {
+  const left = createHash("sha256").update(a).digest();
+  const right = createHash("sha256").update(b).digest();
+  return timingSafeEqual(left, right);
+}
+
+/**
+ * The adapter creates the user row for magic links, and `events.createUser`
+ * gives it a workspace. The credentials flow never touches the adapter, so the
+ * row and the workspace have to be made here or the first login lands on a
+ * dashboard with no workspace.
+ */
+async function findOrCreateAdminUser(email: string) {
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    await ensureWorkspaceForUser(existing.id, existing.email);
+    return existing;
+  }
+
+  const created = await prisma.user.create({
+    data: { email, emailVerified: new Date() },
+  });
+  await ensureWorkspaceForUser(created.id, created.email);
+  return created;
+}
+
 export const authConfig = {
   adapter: PrismaAdapter(prisma as unknown as AdapterPrismaClient),
   providers: [
@@ -29,6 +71,35 @@ export const authConfig = {
           apiKey: process.env.RESEND_API_KEY ?? "missing-resend-api-key",
           from: emailFrom,
         }),
+    ...(hasPasswordLogin
+      ? [
+          Credentials({
+            id: CREDENTIALS_PROVIDER_ID,
+            name: "Password",
+            credentials: {
+              email: { label: "Email", type: "email" },
+              password: { label: "Password", type: "password" },
+            },
+            async authorize(credentials) {
+              const email = String(credentials?.email ?? "")
+                .trim()
+                .toLowerCase();
+              const password = String(credentials?.password ?? "");
+              if (!email || !password) return null;
+
+              if (
+                !secretsMatch(email, adminEmail as string) ||
+                !secretsMatch(password, adminPassword as string)
+              ) {
+                return null;
+              }
+
+              const user = await findOrCreateAdminUser(email);
+              return { id: user.id, email: user.email };
+            },
+          }),
+        ]
+      : []),
   ],
   callbacks: {
     // Runs before the magic link is sent, so a blocked address never receives
@@ -36,9 +107,19 @@ export const authConfig = {
     async signIn({ user }) {
       return isEmailAllowedToSignIn(user?.email);
     },
-    async session({ session, user }) {
-      if (session.user) {
-        session.user.id = user.id;
+    // Password sign-in forces the JWT strategy, so the id travels on the token
+    // instead of the session row. `user` is still what the database strategy
+    // passes, so both are read here and either strategy keeps working.
+    async jwt({ token, user }) {
+      if (user?.id) {
+        token.sub = user.id;
+      }
+      return token;
+    },
+    async session({ session, user, token }) {
+      const userId = user?.id ?? token?.sub;
+      if (session.user && userId) {
+        session.user.id = userId;
       }
       return session;
     },
@@ -55,7 +136,10 @@ export const authConfig = {
     verifyRequest: "/verify-request",
   },
   session: {
-    strategy: "database",
+    // @auth/core refuses credentials sign-in on the database strategy:
+    // "Signing in with credentials only supported if JWT strategy is enabled"
+    // (node_modules/@auth/core/lib/utils/assert.js). Magic links work on either.
+    strategy: hasPasswordLogin ? "jwt" : "database",
   },
   trustHost: true,
   secret: process.env.NEXTAUTH_SECRET,

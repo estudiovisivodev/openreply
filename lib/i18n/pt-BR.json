@@ -468,5 +468,9 @@
   "{name} Campaign Report": "Relatório da campanha {name}",
   "{type} post": "Publicação {type}",
   "”": "”",
-  "← Campaigns": "← Campanhas"
+  "← Campaigns": "← Campanhas",
+  "Email": "Email",
+  "Password": "Senha",
+  "Sign in": "Entrar",
+  "Wrong email or password.": "Email ou senha incorretos."
 }
